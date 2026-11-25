@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Dot Recorder",
+    "slug": "dotrecorder",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "dotrecorder",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#111318",
+    "splash": {
+      "backgroundColor": "#111318",
+      "resizeMode": "contain"
+    },
+    "android": {
+      "package": "com.gautam.dotrecorder",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+      ]
+    },
+    "plugins": [
+      "expo-dev-client",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Dot Recorder needs the camera to take photos and record video from the floating dot.",
+          "microphonePermission": "Dot Recorder records audio together with video.",
+          "recordAudioAndroid": true
+        }
+      ],
+      "./plugins/withOverlay"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3e22d52e-3071-42ed-964b-875d05ea5264"
+      }
+    },
+    "owner": "gautam0455"
+  }
+}
