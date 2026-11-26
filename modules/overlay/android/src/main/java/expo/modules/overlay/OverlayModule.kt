@@ -32,7 +32,7 @@ class OverlayModule : Module() {
     }
 
     Function("requestOverlayPermission") {
-      val context = appContext.reactContext ?: return@Function
+      val context = appContext.reactContext ?: return@Function null
       val intent = Intent(
         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
         Uri.parse("package:${context.packageName}")
@@ -41,7 +41,7 @@ class OverlayModule : Module() {
     }
 
     Function("startOverlay") {
-      val context = appContext.reactContext ?: return@Function
+      val context = appContext.reactContext ?: return@Function null
       val intent = Intent(context, OverlayService::class.java)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         context.startForegroundService(intent)
@@ -51,7 +51,7 @@ class OverlayModule : Module() {
     }
 
     Function("stopOverlay") {
-      val context = appContext.reactContext ?: return@Function
+      val context = appContext.reactContext ?: return@Function null
       context.stopService(Intent(context, OverlayService::class.java))
     }
 
