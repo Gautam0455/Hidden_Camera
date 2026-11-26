@@ -44,7 +44,7 @@ export default function HomeScreen(props: Props) {
       <View style={styles.top}>
         <Text style={styles.appName}>Dot Recorder</Text>
         <Pressable style={styles.settingsBtn} onPress={props.onOpenFiles}>
-          <Text style={{ fontSize: 15 }}>🗂</Text>
+          <Text style={{ fontSize: 18 }}>🗂</Text>
         </Pressable>
       </View>
 
@@ -132,8 +132,9 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, marginTop: 8 },
   appName: { fontSize: 18, fontWeight: '700', color: colors.text1, letterSpacing: -0.4 },
   settingsBtn: {
-    width: 34,
-    height: 34,
+    // 20% larger than the original 34px button / 15px icon
+    width: 41,
+    height: 41,
     backgroundColor: colors.surface1,
     borderRadius: radius.sm,
     borderWidth: 1,

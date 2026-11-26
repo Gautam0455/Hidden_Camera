@@ -128,7 +128,7 @@ export default function App() {
       );
       break;
     case 'files':
-      screen = <FilesScreen stats={stats} onBack={() => setRoute('home')} />;
+      screen = <FilesScreen stats={stats} onBack={() => setRoute('home')} onChanged={refreshStats} />;
       break;
     case 'home':
     default:

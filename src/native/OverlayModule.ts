@@ -28,8 +28,13 @@ export interface MediaItem {
   name: string;
   type: 'photo' | 'video';
   uri: string;
-  size: number;
+  path: string;
+  thumbUri: string | null; // small cached JPEG for grids/lists
+  size: number; // bytes
   modified: number; // epoch millis
+  width: number;
+  height: number;
+  durationMs: number; // 0 for photos
 }
 
 const emitter = new EventEmitter(Overlay);
@@ -66,8 +71,13 @@ export const OverlayModule = {
   },
 
   /** Lists saved media of a given type, newest first. */
-  listMedia(type: 'photo' | 'video'): MediaItem[] {
+  listMedia(type: 'photo' | 'video'): Promise<MediaItem[]> {
     return Overlay.listMedia(type);
+  },
+
+  /** Permanently deletes a saved file. Resolves true on success. */
+  deleteMedia(uri: string): Promise<boolean> {
+    return Overlay.deleteMedia(uri);
   },
 
   addStatusListener(listener: (e: StatusChangeEvent) => void): Subscription {

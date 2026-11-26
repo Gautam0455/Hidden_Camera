@@ -1,90 +1,194 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Image, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  Pressable,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  ToastAndroid,
+  View,
+} from 'react-native';
+import ImageView from 'react-native-image-viewing';
 import OverlayModule, { MediaItem, MediaStats } from '../native/OverlayModule';
+import ImageGrid from '../components/ImageGrid';
+import VideoList from '../components/VideoList';
+import VideoPlayerModal from '../components/VideoPlayerModal';
+import MediaInfoModal from '../components/MediaInfoModal';
 import { colors, radius } from '../theme';
+import { formatBytes } from '../utils/format';
 
 interface Props {
   stats: MediaStats;
   onBack: () => void;
+  onChanged: () => void; // ask App to refresh counts after a delete
 }
 
-function formatBytes(bytes: number): string {
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  return `${Math.max(0, Math.round(bytes / 1024 ** 2))} MB`;
-}
+type Tab = 'photo' | 'video';
 
-export default function FilesScreen({ stats, onBack }: Props) {
-  const [tab, setTab] = useState<'photo' | 'video'>('photo');
-  const [items, setItems] = useState<MediaItem[]>([]);
+export default function FilesScreen({ stats, onBack, onChanged }: Props) {
+  const [tab, setTab] = useState<Tab>('photo');
+  const [photos, setPhotos] = useState<MediaItem[]>([]);
+  const [videos, setVideos] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
+  // Image viewer
+  const [viewerIndex, setViewerIndex] = useState(0);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerKey, setViewerKey] = useState(0);
+
+  // Video player + info sheet
+  const [playing, setPlaying] = useState<MediaItem | null>(null);
+  const [info, setInfo] = useState<MediaItem | null>(null);
+
+  const load = useCallback(async () => {
     try {
-      setItems(OverlayModule.listMedia(tab));
-    } catch {
-      setItems([]);
+      setError(null);
+      const [p, v] = await Promise.all([OverlayModule.listMedia('photo'), OverlayModule.listMedia('video')]);
+      setPhotos(p);
+      setVideos(v);
+    } catch (e: any) {
+      setError(String(e?.message ?? e));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
-  }, [tab]);
+  }, []);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const usedPct =
-    stats.totalBytes > 0 ? Math.min(100, (stats.usedBytes / stats.totalBytes) * 100) : 0;
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    load();
+    onChanged();
+  }, [load, onChanged]);
+
+  // Hardware back: close overlays first, then leave the screen.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (info || playing || viewerOpen) return false; // modals handle it
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [info, playing, viewerOpen, onBack]);
+
+  const confirmDelete = useCallback(
+    (item: MediaItem, after?: () => void) => {
+      Alert.alert(
+        `Delete ${item.type === 'video' ? 'video' : 'photo'}?`,
+        `"${item.name}" will be permanently deleted from this phone. This cannot be undone.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: async () => {
+              let ok = false;
+              try {
+                ok = await OverlayModule.deleteMedia(item.uri);
+              } catch {
+                ok = false;
+              }
+              if (!ok) {
+                Alert.alert('Delete failed', 'The file could not be deleted.');
+                return;
+              }
+              if (item.type === 'video') setVideos((l) => l.filter((x) => x.uri !== item.uri));
+              else setPhotos((l) => l.filter((x) => x.uri !== item.uri));
+              ToastAndroid.show('Deleted permanently', ToastAndroid.SHORT);
+              onChanged();
+              after?.();
+            },
+          },
+        ]
+      );
+    },
+    [onChanged]
+  );
+
+  const deleteFromViewer = useCallback(() => {
+    const item = photos[viewerIndex];
+    if (!item) return;
+    confirmDelete(item, () => {
+      const remaining = photos.length - 1;
+      if (remaining <= 0) {
+        setViewerOpen(false);
+      } else {
+        // Re-mount the viewer so it shows the neighbouring image.
+        setViewerIndex(Math.min(viewerIndex, remaining - 1));
+        setViewerKey((k) => k + 1);
+      }
+    });
+  }, [photos, viewerIndex, confirmDelete]);
+
+  const usedPct = stats.totalBytes > 0 ? Math.min(100, (stats.usedBytes / stats.totalBytes) * 100) : 0;
+
+  const empty = (
+    <View style={styles.empty}>
+      {loading ? (
+        <ActivityIndicator color={colors.cyan} />
+      ) : (
+        <Text style={styles.emptyText}>
+          {error
+            ? `Could not load files:\n${error}`
+            : `No ${tab === 'photo' ? 'photos' : 'videos'} yet.\nTap the floating dot to capture.`}
+        </Text>
+      )}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
-        <Pressable onPress={onBack} style={styles.backBtn}>
-          <Text style={{ color: colors.text2, fontSize: 16 }}>‹</Text>
+        <Pressable onPress={onBack} style={styles.backBtn} hitSlop={8}>
+          <Text style={{ color: colors.text2, fontSize: 18 }}>‹</Text>
         </Pressable>
-        <Text style={styles.h2}>Saved files</Text>
+        <Text style={styles.h2}>File explorer</Text>
         <View style={{ width: 34 }} />
       </View>
 
       <View style={styles.tabRow}>
-        <Pressable
-          style={[styles.tab, tab === 'photo' && styles.tabActive]}
-          onPress={() => setTab('photo')}
-        >
-          <Text style={[styles.tabText, tab === 'photo' && { color: colors.cyan }]}>
-            📷 Photos {stats.photos}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tab, tab === 'video' && styles.tabActive]}
-          onPress={() => setTab('video')}
-        >
-          <Text style={[styles.tabText, tab === 'video' && { color: colors.cyan }]}>
-            🎥 Videos {stats.videos}
-          </Text>
-        </Pressable>
+        {(['photo', 'video'] as Tab[]).map((t) => (
+          <Pressable key={t} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
+            <Text style={[styles.tabText, tab === t && { color: colors.cyan }]}>
+              {t === 'photo' ? `🖼  Images (${photos.length})` : `🎥  Videos (${videos.length})`}
+            </Text>
+          </Pressable>
+        ))}
       </View>
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.grid}>
-        {items.length === 0 && (
-          <View style={styles.empty}>
-            <Text style={styles.emptyText}>
-              No {tab === 'photo' ? 'photos' : 'videos'} yet. Tap the floating dot to capture.
-            </Text>
-          </View>
+      <View style={{ flex: 1 }}>
+        {tab === 'photo' ? (
+          <ImageGrid
+            items={photos}
+            refreshing={refreshing}
+            onRefresh={refresh}
+            ListEmptyComponent={empty}
+            onPress={(i) => {
+              setViewerIndex(i);
+              setViewerKey((k) => k + 1);
+              setViewerOpen(true);
+            }}
+            onLongPress={(i) => setInfo(photos[i])}
+          />
+        ) : (
+          <VideoList
+            items={videos}
+            refreshing={refreshing}
+            onRefresh={refresh}
+            ListEmptyComponent={empty}
+            onPress={(i) => setPlaying(videos[i])}
+            onInfo={(i) => setInfo(videos[i])}
+            onDelete={(i) => confirmDelete(videos[i])}
+          />
         )}
-        {items.map((item) => (
-          <View key={item.uri} style={[styles.thumb, tab === 'video' && styles.thumbVideo]}>
-            {tab === 'photo' ? (
-              <Image source={{ uri: item.uri }} style={styles.thumbImg} resizeMode="cover" />
-            ) : (
-              <Text style={styles.thumbIcon}>🎞</Text>
-            )}
-            <View style={styles.thumbLabel}>
-              <Text style={styles.thumbLabelText} numberOfLines={1}>
-                {item.name.replace(/\.(jpg|mp4)$/i, '')}
-              </Text>
-            </View>
-          </View>
-        ))}
-      </ScrollView>
+      </View>
 
       <View style={styles.storageWrap}>
         <View style={styles.storageLabel}>
@@ -97,6 +201,50 @@ export default function FilesScreen({ stats, onBack }: Props) {
           <View style={[styles.storageFill, { width: `${usedPct}%` }]} />
         </View>
       </View>
+
+      <ImageView
+        key={viewerKey}
+        images={photos.map((p) => ({ uri: p.uri }))}
+        imageIndex={viewerIndex}
+        visible={viewerOpen}
+        onRequestClose={() => setViewerOpen(false)}
+        onImageIndexChange={setViewerIndex}
+        swipeToCloseEnabled
+        doubleTapToZoomEnabled
+        backgroundColor="#000"
+        HeaderComponent={({ imageIndex }) => (
+          <SafeAreaView style={styles.viewerHeader}>
+            <Pressable hitSlop={10} style={styles.viewerBtn} onPress={() => setViewerOpen(false)}>
+              <Text style={styles.viewerBtnText}>✕</Text>
+            </Pressable>
+            <Text style={styles.viewerTitle} numberOfLines={1}>
+              {photos[imageIndex]?.name}
+            </Text>
+            <Pressable hitSlop={10} style={styles.viewerBtn} onPress={() => setInfo(photos[imageIndex] ?? null)}>
+              <Text style={styles.viewerBtnText}>ⓘ</Text>
+            </Pressable>
+            <Pressable hitSlop={10} style={styles.viewerBtn} onPress={deleteFromViewer}>
+              <Text style={[styles.viewerBtnText, { color: colors.redSoft }]}>🗑</Text>
+            </Pressable>
+          </SafeAreaView>
+        )}
+        FooterComponent={({ imageIndex }) => (
+          <View style={styles.viewerFooter}>
+            <Text style={styles.counter}>
+              {imageIndex + 1} / {photos.length}
+            </Text>
+          </View>
+        )}
+      />
+
+      <VideoPlayerModal
+        item={playing}
+        onClose={() => setPlaying(null)}
+        onInfo={setInfo}
+        onDelete={(item) => confirmDelete(item, () => setPlaying(null))}
+      />
+
+      <MediaInfoModal item={info} onClose={() => setInfo(null)} />
     </SafeAreaView>
   );
 }
@@ -118,7 +266,7 @@ const styles = StyleSheet.create({
   tabRow: { flexDirection: 'row', gap: 6, marginBottom: 14 },
   tab: {
     flex: 1,
-    height: 34,
+    height: 38,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -126,26 +274,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabActive: { backgroundColor: colors.cyanDim, borderColor: 'rgba(0,200,255,0.3)' },
-  tabText: { fontSize: 12, fontWeight: '500', color: colors.text3 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 12 },
-  empty: { width: '100%', padding: 40, alignItems: 'center' },
-  emptyText: { color: colors.text3, fontSize: 12, textAlign: 'center', lineHeight: 18 },
-  thumb: {
-    width: '48%',
-    aspectRatio: 4 / 3,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-    backgroundColor: colors.surface2,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  thumbVideo: {},
-  thumbImg: { width: '100%', height: '100%' },
-  thumbIcon: { fontSize: 28, color: colors.amber, opacity: 0.6 },
-  thumbLabel: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(0,0,0,0.55)' },
-  thumbLabelText: { fontSize: 9, color: 'rgba(255,255,255,0.75)' },
+  tabText: { fontSize: 13, fontWeight: '600', color: colors.text3 },
+  empty: { flex: 1, padding: 40, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { color: colors.text3, fontSize: 13, textAlign: 'center', lineHeight: 20 },
   storageWrap: {
     marginTop: 12,
     backgroundColor: colors.surface1,
@@ -158,4 +289,34 @@ const styles = StyleSheet.create({
   storageText: { fontSize: 11, color: colors.text3 },
   storageTrack: { height: 4, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
   storageFill: { height: '100%', backgroundColor: colors.cyan, borderRadius: 2 },
+  viewerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 40,
+    paddingBottom: 8,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  viewerBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerBtnText: { color: '#fff', fontSize: 18 },
+  viewerTitle: { flex: 1, color: '#fff', fontSize: 13, opacity: 0.85 },
+  viewerFooter: { alignItems: 'center', paddingBottom: 36 },
+  counter: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
 });
