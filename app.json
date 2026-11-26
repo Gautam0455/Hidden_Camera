@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.gautam.dotrecorder",
-      "versionCode": 3,
+      "versionCode": 4,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

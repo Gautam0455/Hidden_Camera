@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { AVPlaybackStatus, ResizeMode, Video } from 'expo-av';
+import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { Audio, AVPlaybackStatus, InterruptionModeAndroid, ResizeMode, Video } from 'expo-av';
 import type { MediaItem } from '../native/OverlayModule';
 import { colors } from '../theme';
 import { formatDuration } from '../utils/format';
@@ -30,6 +30,13 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
   const [error, setError] = useState<string | null>(null);
   const [controls, setControls] = useState(true);
   const [seeking, setSeeking] = useState<number | null>(null); // 0..1 while dragging
+  // Android refuses audio focus during a phone call (or while another app
+  // holds it). expo-av then refuses to play at all — unless muted, because a
+  // muted player never asks for audio focus. So we fall back to muted.
+  const [muted, setMuted] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
 
   const bar = useRef<View>(null);
   const barGeom = useRef({ x: 0, w: 1 });
@@ -46,7 +53,36 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
     setError(null);
     setControls(true);
     setSeeking(null);
+    setMuted(false);
+    setReloadKey(0);
   }, [item?.uri]);
+
+  // Mix with / duck other audio instead of demanding exclusive focus.
+  useEffect(() => {
+    Audio.setAudioModeAsync({
+      shouldDuckAndroid: true,
+      interruptionModeAndroid: InterruptionModeAndroid.DuckOthers,
+      playThroughEarpieceAndroid: false,
+      staysActiveInBackground: false,
+    }).catch(() => {});
+  }, []);
+
+  const isFocusError = (msg: string) => /AudioFocus|audio focus/i.test(msg);
+
+  // Central error handler: audio-focus failures → reload muted and play.
+  const handleError = useCallback((raw: unknown) => {
+    const msg = String((raw as any)?.message ?? raw);
+    if (isFocusError(msg) && !mutedRef.current) {
+      mutedRef.current = true;
+      setMuted(true);
+      setError(null);
+      setLoaded(false);
+      setReloadKey((k) => k + 1); // re-create the player muted, auto-play
+      ToastAndroid.show('Sound unavailable right now (call?) — playing muted', ToastAndroid.SHORT);
+      return;
+    }
+    setError(msg);
+  }, []);
 
   // Auto-hide controls while playing.
   useEffect(() => {
@@ -57,7 +93,7 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
 
   const onStatus = useCallback((s: AVPlaybackStatus) => {
     if (!s.isLoaded) {
-      if (s.error) setError(s.error);
+      if (s.error) handleError(s.error);
       return;
     }
     setLoaded(true);
@@ -68,7 +104,7 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
       setFinished(true);
       setControls(true);
     }
-  }, []);
+  }, [handleError]);
 
   const togglePlay = useCallback(async () => {
     const v = videoRef.current;
@@ -82,11 +118,32 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
       } else {
         await v.playAsync();
       }
-    } catch (e: any) {
-      setError(String(e?.message ?? e));
+    } catch (e) {
+      handleError(e);
     }
     setControls(true);
-  }, [playing, finished]);
+  }, [playing, finished, handleError]);
+
+  const toggleMute = useCallback(async () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const next = !muted;
+    try {
+      await v.setIsMutedAsync(next);
+      setMuted(next);
+    } catch (e) {
+      const msg = String((e as any)?.message ?? e);
+      if (isFocusError(msg)) {
+        await v.setIsMutedAsync(true).catch(() => {});
+        if (!playing) v.playAsync().catch(() => {});
+        setMuted(true);
+        ToastAndroid.show('Sound unavailable right now (call?)', ToastAndroid.SHORT);
+      } else {
+        setError(msg);
+      }
+    }
+    setControls(true);
+  }, [muted, playing]);
 
   const ratioFromPageX = (pageX: number) =>
     Math.min(1, Math.max(0, (pageX - barGeom.current.x) / barGeom.current.w));
@@ -118,15 +175,16 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
   return (
     <View style={styles.root}>
       <Video
-        key={item.uri}
+        key={`${item.uri}#${reloadKey}`}
         ref={videoRef}
         source={{ uri: item.uri }}
         style={StyleSheet.absoluteFill}
         resizeMode={ResizeMode.CONTAIN}
         shouldPlay
+        isMuted={muted}
         progressUpdateIntervalMillis={250}
         onPlaybackStatusUpdate={onStatus}
-        onError={(e) => setError(String(e))}
+        onError={handleError}
       />
 
       {/* Tap anywhere on the video to show / hide controls */}
@@ -153,6 +211,9 @@ export default function VideoPlayerModal({ item, onClose, onInfo, onDelete }: Pr
             <Text style={styles.title} numberOfLines={1}>
               {item.name}
             </Text>
+            <Pressable hitSlop={10} style={styles.btn} onPress={toggleMute}>
+              <Text style={styles.btnText}>{muted ? '🔇' : '🔊'}</Text>
+            </Pressable>
             <Pressable hitSlop={10} style={styles.btn} onPress={() => onInfo(item)}>
               <Text style={styles.btnText}>ⓘ</Text>
             </Pressable>
