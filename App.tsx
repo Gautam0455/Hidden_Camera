@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, PermissionsAndroid, Platform, ToastAndroid } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 
@@ -70,6 +70,34 @@ export default function App() {
     });
     return () => sub.remove();
   }, [refreshOverlay, refreshRunning, refreshStats]);
+
+  // Android 9 and below need storage permission to save into the public
+  // Pictures/Movies folders (Android 10+ needs none).
+  useEffect(() => {
+    if (Platform.OS === 'android' && Number(Platform.Version) < 29) {
+      PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+        .then(() => refreshStats())
+        .catch(() => {});
+    }
+  }, [refreshStats]);
+
+  // Press back twice (within 2 s) to exit. The Files screen handles its own
+  // back press (returns to Home), so this only applies to the other screens.
+  const lastBack = useRef(0);
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (route === 'files') return false;
+      const now = Date.now();
+      if (now - lastBack.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBack.current = now;
+      ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
+      return true;
+    });
+    return () => sub.remove();
+  }, [route]);
 
   // Native service → JS events
   useEffect(() => {

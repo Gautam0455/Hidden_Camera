@@ -71,7 +71,11 @@ export default function FilesScreen({ stats, onBack, onChanged }: Props) {
   // Hardware back: close overlays first, then leave the screen.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (info || playing || viewerOpen) return false; // modals handle it
+      if (info || viewerOpen) return false; // modals handle it
+      if (playing) {
+        setPlaying(null); // player is an overlay, close it here
+        return true;
+      }
       onBack();
       return true;
     });

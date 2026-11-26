@@ -1,6 +1,5 @@
 package expo.modules.overlay
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,7 +7,6 @@ import android.os.StatFs
 import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.io.File
 
 class OverlayModule : Module() {
 
@@ -21,6 +19,11 @@ class OverlayModule : Module() {
     OnCreate {
       // Hand the service a way to push events back up to JS.
       OverlayService.eventSink = { name, body -> sendEvent(name, body) }
+      // Move captures saved by older versions (app-private folder) into the
+      // public Pictures/Movies folders so they show in Gallery/File manager.
+      appContext.reactContext?.applicationContext?.let { ctx ->
+        Thread { try { MediaPaths.migratePrivateFiles(ctx) } catch (_: Exception) {} }.start()
+      }
     }
 
     OnDestroy {
@@ -67,9 +70,9 @@ class OverlayModule : Module() {
           "usedBytes" to 0.0, "totalBytes" to 0.0, "freeBytes" to 0.0
         )
 
-      val photoFiles = MediaPaths.photosDir(context).listFiles()?.filter { it.isFile } ?: emptyList()
-      val videoFiles = MediaPaths.videosDir(context).listFiles()?.filter { it.isFile } ?: emptyList()
-      val used = (photoFiles + videoFiles).sumOf { it.length() }
+      val photoFiles = try { MediaPaths.list(context, false) } catch (_: Exception) { emptyList() }
+      val videoFiles = try { MediaPaths.list(context, true) } catch (_: Exception) { emptyList() }
+      val used = (photoFiles + videoFiles).sumOf { it.size }
 
       val stat = StatFs(context.filesDir.absolutePath)
       val total = stat.blockCountLong * stat.blockSizeLong
@@ -90,22 +93,20 @@ class OverlayModule : Module() {
     AsyncFunction("listMedia") { type: String ->
       val context = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
       val isVideo = type == "video"
-      val dir = if (isVideo) MediaPaths.videosDir(context) else MediaPaths.photosDir(context)
-      val files = dir.listFiles()?.filter { it.isFile && it.length() > 0 } ?: emptyList<File>()
+      MediaPaths.migratePrivateFiles(context)
 
-      files
-        .sortedByDescending { it.lastModified() }
-        .map { f ->
-          val info = MediaInfo.read(f, isVideo)
-          val thumb = MediaInfo.thumbnail(context, f, isVideo)
+      MediaPaths.list(context, isVideo)
+        .map { e ->
+          val info = MediaInfo.read(context, e.uri, isVideo)
+          val thumb = MediaInfo.thumbnail(context, e, isVideo)
           mapOf(
-            "name" to f.name,
+            "name" to e.name,
             "type" to if (isVideo) "video" else "photo",
-            "uri" to Uri.fromFile(f).toString(),
-            "path" to f.absolutePath,
+            "uri" to e.uri.toString(),
+            "path" to e.path,
             "thumbUri" to thumb?.let { Uri.fromFile(it).toString() },
-            "size" to f.length().toDouble(),
-            "modified" to f.lastModified().toDouble(),
+            "size" to e.size.toDouble(),
+            "modified" to e.modified.toDouble(),
             "width" to info.width,
             "height" to info.height,
             "durationMs" to info.durationMs.toDouble()
@@ -117,18 +118,9 @@ class OverlayModule : Module() {
     // inside this app's own media folders can be deleted.
     AsyncFunction("deleteMedia") { uri: String ->
       val context = appContext.reactContext ?: return@AsyncFunction false
-      val path = Uri.parse(uri).path ?: return@AsyncFunction false
-      val file = File(path).canonicalFile
-      if (!isInsideMediaDirs(context, file)) return@AsyncFunction false
-
-      MediaInfo.thumbFile(context, file).delete()
-      file.delete() || !file.exists()
+      val deleted = MediaPaths.delete(context, uri) ?: return@AsyncFunction false
+      MediaInfo.thumbFile(context, deleted.name, deleted.size).delete()
+      true
     }
-  }
-
-  private fun isInsideMediaDirs(context: Context, file: File): Boolean {
-    val allowed = listOf(MediaPaths.photosDir(context), MediaPaths.videosDir(context))
-      .map { it.canonicalPath + File.separator }
-    return allowed.any { file.path.startsWith(it) }
   }
 }

@@ -29,6 +29,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.PendingRecording
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -267,8 +269,19 @@ class OverlayService : LifecycleService() {
 
   private fun takePhoto() {
     val capture = imageCapture ?: return
-    val file = File(MediaPaths.photosDir(this), "IMG_${timestamp()}.jpg")
-    val options = ImageCapture.OutputFileOptions.Builder(file).build()
+    val name = "IMG_${timestamp()}.jpg"
+    // Save straight into public Pictures/DotRecorder (Gallery + File manager).
+    var legacyFile: File? = null
+    val options = if (MediaPaths.useMediaStore) {
+      ImageCapture.OutputFileOptions.Builder(
+        contentResolver, MediaPaths.collection(false), MediaPaths.newValues(name, false)
+      ).build()
+    } else {
+      if (!MediaPaths.canWriteLegacy(this)) { vibrate(120); return }
+      val f = File(MediaPaths.legacyDir(false), name)
+      legacyFile = f
+      ImageCapture.OutputFileOptions.Builder(f).build()
+    }
     capture.takePicture(
       options,
       ContextCompat.getMainExecutor(this),
@@ -276,7 +289,9 @@ class OverlayService : LifecycleService() {
         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
           vibrate(35)
           blinkDot()
-          emit("onCapture", mapOf("kind" to "photo", "uri" to file.toURI().toString()))
+          legacyFile?.let { MediaPaths.scan(this@OverlayService, it) }
+          val uri = output.savedUri ?: legacyFile?.let { android.net.Uri.fromFile(it) }
+          emit("onCapture", mapOf("kind" to "photo", "uri" to uri?.toString()))
         }
 
         override fun onError(exc: ImageCaptureException) {
@@ -294,10 +309,20 @@ class OverlayService : LifecycleService() {
       return
     }
     val capture = videoCapture ?: return
-    val file = File(MediaPaths.videosDir(this), "VID_${timestamp()}.mp4")
-    val options = FileOutputOptions.Builder(file).build()
-
-    var pending = capture.output.prepareRecording(this, options)
+    val name = "VID_${timestamp()}.mp4"
+    // Save straight into public Movies/DotRecorder (Gallery + File manager).
+    var legacyFile: File? = null
+    var pending: PendingRecording = if (MediaPaths.useMediaStore) {
+      val options = MediaStoreOutputOptions.Builder(contentResolver, MediaPaths.collection(true))
+        .setContentValues(MediaPaths.newValues(name, true))
+        .build()
+      capture.output.prepareRecording(this, options)
+    } else {
+      if (!MediaPaths.canWriteLegacy(this)) { vibrate(120); return }
+      val f = File(MediaPaths.legacyDir(true), name)
+      legacyFile = f
+      capture.output.prepareRecording(this, FileOutputOptions.Builder(f).build())
+    }
     if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
       pending = pending.withAudioEnabled()
     }
@@ -315,7 +340,8 @@ class OverlayService : LifecycleService() {
           setDotRecording(false)
           vibrate(60)
           if (!event.hasError()) {
-            emit("onCapture", mapOf("kind" to "video", "uri" to file.toURI().toString()))
+            legacyFile?.let { MediaPaths.scan(this, it) }
+            emit("onCapture", mapOf("kind" to "video", "uri" to event.outputResults.outputUri.toString()))
           }
           emitStatus()
         }

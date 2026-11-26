@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+  <!-- Only Android 9 and below need this to save into public Pictures/Movies.
+       Android 10+ saves through MediaStore with no storage permission. -->
+  <uses-permission
+    android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+    android:maxSdkVersion="28" />
+
   <application>
     <service
       android:name=".OverlayService"
